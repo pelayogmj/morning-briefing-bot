@@ -3,6 +3,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import requests
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
 from manage_pause_state import (
@@ -263,3 +265,19 @@ def test_should_send_not_forced_uses_normal_gate():
     before_target = datetime(2026, 11, 5, 6, 30, tzinfo=ZoneInfo("Europe/Zurich"))
     assert should_send(state, "Europe/Zurich", now=matching_hour) is True
     assert should_send(state, "Europe/Zurich", now=before_target) is False
+
+
+def test_is_time_to_send_does_not_resend_after_flying_west():
+    # Sent on the 8th in Tokyo; it is still the 7th after landing.
+    state = {**DEFAULT_STATE, "last_sent_date": "2027-03-08"}
+    now = datetime(2027, 3, 7, 18, 0, tzinfo=ZoneInfo("America/Los_Angeles"))
+    assert is_time_to_send(state, "America/Los_Angeles", now=now) is False
+
+
+def test_apply_commands_timezone_set_survives_geocoder_outage():
+    def down(name):
+        raise requests.ConnectionError("url with city name")
+
+    state, confirmations = apply_commands(DEFAULT_STATE, ["timezone Paris"], geocode_fn=down)
+    assert state["timezone_override"] is None
+    assert confirmations == ["Couldn't find a timezone for 'Paris'."]

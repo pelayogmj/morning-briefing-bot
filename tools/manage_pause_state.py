@@ -18,13 +18,15 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
 
+from get_calendar import fetch_travel_window_items
+from itinerary import LOOKAHEAD_DAYS, LOOKBACK_DAYS, current_place, parse_legs
 from resolve_location import geocode
 from send_telegram import send_message
 
@@ -46,7 +48,7 @@ HELP_TEXT = (
     "• continue / resume / start — resume it\n"
     "• timezone <city> — set delivery timezone from a city name "
     "(e.g. \"timezone Paris\")\n"
-    "• timezone reset — reset timezone to automatic\n"
+    "• timezone reset — back to automatic (follows the flights in your calendar)\n"
     "• time HH:MM — set daily send time, 24h format "
     "(e.g. \"time 06:30\")\n"
     "• time reset — reset send time to the default (07:00)\n"
@@ -155,16 +157,20 @@ def apply_commands(state, messages, geocode_fn=geocode):
         elif command == "timezone_reset":
             state["timezone_override"] = None
             confirmations.append(
-                "\U0001f550 Timezone reset to automatic (home default)."
+                "\U0001f550 Timezone reset to automatic (follows your flights, otherwise home)."
             )
 
         elif command == "timezone_set":
-            geocoded = geocode_fn(argument)
-            timezone = geocoded[3] if geocoded else None
-            if timezone:
-                state["timezone_override"] = timezone
+            try:
+                geocoded = geocode_fn(argument)
+            except requests.RequestException:
+                # Uncaught, the traceback would put the city in public logs.
+                geocoded = None
+            timezone_name = geocoded[3] if geocoded else None
+            if timezone_name:
+                state["timezone_override"] = timezone_name
                 confirmations.append(
-                    f"\U0001f550 Timezone set to {timezone} (from '{argument}')."
+                    f"\U0001f550 Timezone set to {timezone_name} (from '{argument}')."
                 )
             else:
                 confirmations.append(f"Couldn't find a timezone for '{argument}'.")
@@ -172,8 +178,26 @@ def apply_commands(state, messages, geocode_fn=geocode):
     return state, confirmations
 
 
-def resolve_effective_timezone(state, home_timezone):
-    return state.get("timezone_override") or home_timezone
+def resolve_effective_timezone(state, local_timezone):
+    """An explicit `timezone <city>` command always wins; otherwise
+    `local_timezone` (wherever the itinerary says the user is)."""
+    return state.get("timezone_override") or local_timezone
+
+
+def home_from_env():
+    """The configured home, in the shape tools/itinerary.py works with."""
+    return {
+        "name": os.environ["LOCATION_NAME"],
+        "lat": os.environ["LAT"],
+        "lon": os.environ["LON"],
+        "timezone": os.environ["HOME_TIMEZONE"],
+    }
+
+
+def find_current_timezone(home):
+    """The timezone of wherever the calendar's flights put the user now."""
+    legs = parse_legs(fetch_travel_window_items(LOOKBACK_DAYS, LOOKAHEAD_DAYS))
+    return current_place(legs, home, datetime.now(timezone.utc))["timezone"]
 
 
 def is_time_to_send(state, home_timezone, now=None):
@@ -196,7 +220,8 @@ def is_time_to_send(state, home_timezone, now=None):
     tz = ZoneInfo(resolve_effective_timezone(state, home_timezone))
     current = now.astimezone(tz) if now is not None else datetime.now(tz)
 
-    if state.get("last_sent_date") == current.date().isoformat():
+    # ">=", not "==": flying west can move the local date back a day.
+    if (state.get("last_sent_date") or "") >= current.date().isoformat():
         return False
 
     target_hour, target_minute = (
@@ -243,11 +268,11 @@ def main():
     load_dotenv(PROJECT_ROOT / ".env")
     bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-    home_timezone = os.environ.get("HOME_TIMEZONE")
-    if not bot_token or not chat_id or not home_timezone:
+    required = ("LOCATION_NAME", "LAT", "LON", "HOME_TIMEZONE")
+    if not bot_token or not chat_id or not all(os.environ.get(k) for k in required):
         print(
-            "Error: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, and HOME_TIMEZONE "
-            "must be set",
+            "Error: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, LOCATION_NAME, LAT, "
+            "LON, and HOME_TIMEZONE must be set",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -283,7 +308,22 @@ def main():
             print(f"Warning: could not send confirmation ({exc})", file=sys.stderr)
 
     forced = os.environ.get("FORCE_SEND") == "1"
-    print("SEND" if should_send(new_state, home_timezone, forced=forced) else "SKIP")
+    local_timezone = os.environ["HOME_TIMEZONE"]
+    if not (new_state["paused"] or new_state["timezone_override"] or forced):
+        try:
+            local_timezone = find_current_timezone(home_from_env())
+        except (Exception, SystemExit) as exc:
+            # Guessing home here could send hours early mid-trip, so wait
+            # for the next poll. Only the error type is logged: the logs
+            # are public and the message could name a place.
+            print(
+                f"Warning: could not check the itinerary ({type(exc).__name__}); "
+                "will retry on the next poll.",
+                file=sys.stderr,
+            )
+            print("SKIP")
+            return
+    print("SEND" if should_send(new_state, local_timezone, forced=forced) else "SKIP")
 
 
 if __name__ == "__main__":

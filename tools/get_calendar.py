@@ -2,7 +2,7 @@
 
 import os
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -121,6 +121,23 @@ def fetch_today_events(timezone_name=None):
 
     result = service.events().list(**list_args).execute()
     return filter_events_for_day(result.get("items", []), start_of_day.date())
+
+
+def fetch_travel_window_items(lookback_days, lookahead_days):
+    """Raw events around now, wide enough to contain a whole trip. Used
+    by tools/itinerary.py to find the flights on either side of today."""
+    service = build("calendar", "v3", credentials=get_credentials(SCOPES))
+    now = datetime.now(timezone.utc)
+    request = {
+        "calendarId": os.environ.get("CALENDAR_ID", "primary"),
+        "timeMin": (now - timedelta(days=lookback_days)).isoformat(),
+        "timeMax": (now + timedelta(days=lookahead_days)).isoformat(),
+        "singleEvents": True,
+        "orderBy": "startTime",
+        "maxResults": 2500,
+        "fields": "items(summary,start,end,attendees(self,responseStatus))",
+    }
+    return service.events().list(**request).execute().get("items", [])
 
 
 def main():

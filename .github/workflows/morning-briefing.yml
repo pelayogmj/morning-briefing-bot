@@ -44,6 +44,16 @@ jobs:
             "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
             state-branch
 
+      # Needed on every poll: the send-time check reads the calendar's
+      # flights to know which timezone "07:00" means today.
+      - name: Write Google OAuth credentials
+        run: |
+          echo "$GOOGLE_CREDENTIALS_JSON" > credentials.json
+          echo "$GOOGLE_TOKEN_JSON" > token.json
+        env:
+          GOOGLE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
+          GOOGLE_TOKEN_JSON: ${{ secrets.GOOGLE_TOKEN_JSON }}
+
       # Never invokes headless Claude -- processes any new Telegram
       # commands (stop/continue/timezone/time), then decides SEND or SKIP
       # based on paused state + whether it's currently at/past the
@@ -64,6 +74,9 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          LOCATION_NAME: ${{ secrets.LOCATION_NAME }}
+          LAT: ${{ secrets.LAT }}
+          LON: ${{ secrets.LON }}
           HOME_TIMEZONE: ${{ secrets.HOME_TIMEZONE }}
           FORCE_SEND: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.force == 'true' && '1' || '0' }}
 
@@ -93,15 +106,6 @@ jobs:
         # trusting "latest" -- a CI run with an older/unpinned install once
         # failed here with "unknown option '--permission-prompts'".
         run: npm install -g @anthropic-ai/claude-code@2.1.318
-
-      - name: Write Google OAuth credentials
-        if: steps.check_pause.outputs.status == 'SEND'
-        run: |
-          echo "$GOOGLE_CREDENTIALS_JSON" > credentials.json
-          echo "$GOOGLE_TOKEN_JSON" > token.json
-        env:
-          GOOGLE_CREDENTIALS_JSON: ${{ secrets.GOOGLE_CREDENTIALS_JSON }}
-          GOOGLE_TOKEN_JSON: ${{ secrets.GOOGLE_TOKEN_JSON }}
 
       - name: Send morning briefing
         if: steps.check_pause.outputs.status == 'SEND'

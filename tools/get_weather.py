@@ -182,13 +182,17 @@ def fetch_weather_line(location_name, lat, lon):
     that's still unavailable, and only report "unavailable" if both
     independent sources fail. Never raises -- a dead weather API
     shouldn't block the rest of an otherwise-complete briefing.
+
+    Warnings name only the error type: the full message contains the
+    request URL with the user's current coordinates, and CI logs are
+    public.
     """
     try:
         forecast = fetch_forecast(lat, lon)
         save_snapshot(forecast)
         return format_summary(location_name, parse_today(forecast))
     except requests.RequestException as exc:
-        print(f"Warning: primary weather source failed ({exc})", file=sys.stderr)
+        print(f"Warning: primary weather source failed ({type(exc).__name__})", file=sys.stderr)
 
     try:
         fallback_today = parse_fallback_today(fetch_fallback_forecast(lat, lon))
@@ -196,7 +200,7 @@ def fetch_weather_line(location_name, lat, lon):
             raise ValueError("no matching forecast entries for today")
         return format_fallback_summary(location_name, fallback_today)
     except Exception as exc:
-        print(f"Warning: fallback weather source also failed ({exc})", file=sys.stderr)
+        print(f"Warning: fallback weather source also failed ({type(exc).__name__})", file=sys.stderr)
 
     return "Weather data is currently unavailable."
 

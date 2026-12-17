@@ -48,6 +48,11 @@ instead to make it scannable at a glance:
      "it'll be between {low} and {high}, with rain possible" — don't
      invent a sky condition (clear/cloudy/etc.) or a fake percentage
      you weren't given.
+   - Several places (a travel day: the data lists one line per place,
+     each with when the user is there): one short sentence per place, in
+     the given order, saying when each applies — e.g. "Good morning!
+     Today in Zurich it'll be overcast, -1 to 2°C, until you leave at
+     11:30. From 15:45 in Madrid: sunny, 8 to 15°C." Never drop a place.
    - Unavailable (both weather sources failed): say so in one short
      line — e.g. "Weather data isn't available this morning." — don't
      force it into the template.
